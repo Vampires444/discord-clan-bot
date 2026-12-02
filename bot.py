@@ -21,8 +21,11 @@ COLEADER_ROLE_NAME = "🛡️ • Co-Leader"
 def load_data():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r") as f:
-            return json.load(f)
-    return {"clans": {}, "invites": {}, "voice": {}}
+            d = json.load(f)
+            if "pending_invites" not in d:
+                d["pending_invites"] = {}
+            return d
+    return {"clans": {}, "invites": {}, "voice": {}, "pending_invites": {}}
 
 def save_data():
     with open(DATA_FILE, "w") as f:
@@ -160,7 +163,6 @@ async def delete_clan(ctx, name: str):
         await ctx.send("ماعندكش الحق!")
         return
     clan = data["clans"][name]
-    # حيد رول Co-Leader من المساعدين
     co_role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
     if co_role:
         for co_id in clan.get("co_leaders", []):
@@ -185,6 +187,10 @@ async def delete_clan(ctx, name: str):
                 await member.edit(nick=clean_nick(member))
             except:
                 pass
+    # حيد الدعوات ديال هاد الكلان
+    for uid in list(data.get("pending_invites", {}).keys()):
+        if data["pending_invites"][uid].get("clan") == name:
+            del data["pending_invites"][uid]
     del data["clans"][name]
     save_data()
     await ctx.send(f"تم حذف كلان {name}")
@@ -215,7 +221,6 @@ async def add_coleader(ctx, member: discord.Member):
     co.append(str(member.id))
     clan["co_leaders"] = co
     save_data()
-    # عطيه الرول
     role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
     if role:
         try:
@@ -265,16 +270,58 @@ async def add_member(ctx, member: discord.Member, name: str):
     if has_clan(member.id):
         await ctx.send("❌ هاد العضو عندو كلان آخر ديجا!")
         return
-    clan["members"].append(str(member.id))
+    # خاصو يكون فالفوكال عاد تصيفط الدعوة
+    if not member.voice or not member.voice.channel:
+        await ctx.send(f"❌ {member.mention} ماداخلش تا فوكال دابا!\nخاصو يدخل لشي فوكال عاد نقدر نصيفط ليه الدعوة ديال كلان **{name}**")
+        return
+    if "pending_invites" not in data:
+        data["pending_invites"] = {}
+    data["pending_invites"][str(member.id)] = {"clan": name, "by": str(ctx.author.id)}
+    save_data()
+    await ctx.send(f"📩 صيفطنا دعوة لـ {member.mention} لكلان **{name}**\nحيت هو فالفوكال دابا، خاصو يقبل بـ `!accept {name}` ولا يرفض بـ `!decline {name}`")
+
+@bot.command()
+async def accept(ctx, name: str):
+    name = name.upper()
+    pending = data.get("pending_invites", {}).get(str(ctx.author.id))
+    if not pending or pending["clan"] != name:
+        await ctx.send("❌ ماعندكش دعوة لهاد الكلان!")
+        return
+    if name not in data["clans"]:
+        await ctx.send("ماكاينش هاد الكلان")
+        return
+    # خاصو يبقى فالفوكال باش يقبل
+    if not ctx.author.voice or not ctx.author.voice.channel:
+        await ctx.send(f"❌ خاصك تكون فالفوكال باش تقبل الدعوة!\nدخل لشي فوكال و عاود كتب `!accept {name}`")
+        return
+    clan = data["clans"][name]
+    if has_clan(ctx.author.id):
+        await ctx.send("❌ عندك كلان آخر ديجا!")
+        del data["pending_invites"][str(ctx.author.id)]
+        save_data()
+        return
+    clan["members"].append(str(ctx.author.id))
+    del data["pending_invites"][str(ctx.author.id)]
     save_data()
     tag = clan.get("tag", name)
     for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
             ch = ctx.guild.get_channel(ch_id)
             if ch:
-                await ch.set_permissions(member, view_channel=True, send_messages=True, connect=True, speak=True)
-    await set_tag(member, tag)
-    await ctx.send(f"تم اضافة {member.mention} لكلان {name} و درت ليه TAG {tag} ✅")
+                await ch.set_permissions(ctx.author, view_channel=True, send_messages=True, connect=True, speak=True)
+    await set_tag(ctx.author, tag)
+    await ctx.send(f"✅ {ctx.author.mention} قبل الدعوة و دخل لكلان **{name}** و درنا ليه TAG {tag}")
+
+@bot.command()
+async def decline(ctx, name: str):
+    name = name.upper()
+    pending = data.get("pending_invites", {}).get(str(ctx.author.id))
+    if not pending or pending["clan"] != name:
+        await ctx.send("❌ ماعندكش دعوة لهاد الكلان!")
+        return
+    del data["pending_invites"][str(ctx.author.id)]
+    save_data()
+    await ctx.send(f"❌ {ctx.author.mention} رفض الدعوة ديال كلان **{name}**")
 
 @bot.command()
 async def remove_member(ctx, member: discord.Member, name: str):
@@ -295,7 +342,6 @@ async def remove_member(ctx, member: discord.Member, name: str):
     clan["members"].remove(str(member.id))
     if str(member.id) in clan.get("co_leaders", []):
         clan["co_leaders"].remove(str(member.id))
-        # حيد ليه الرول
         role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
         if role:
             try:
