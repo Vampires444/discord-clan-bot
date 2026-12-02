@@ -128,15 +128,15 @@ def can_manage_clan(ctx, clan):
 async def create_clan(ctx, name: str, tag: str):
     allowed_role = discord.utils.get(ctx.guild.roles, name="🛠️・Clan Leader")
     if allowed_role not in ctx.author.roles and not is_admin(ctx):
-        await ctx.send("❌ ماعندكش رول 🛠️・Clan Leader باش تصاوب كلان!")
+        await ctx.send("❌ You don't have the 🛠️・Clan Leader role to create a clan!")
         return
     if has_clan(ctx.author.id):
-        await ctx.send("عندك كلان ديجا!")
+        await ctx.send("❌ You already have a clan!")
         return
     name = name.upper()
     tag = tag.upper()
     if name in data["clans"]:
-        await ctx.send("هاد الكلان كاين ديجا!")
+        await ctx.send("❌ This clan already exists!")
         return
 
     category = discord.utils.get(ctx.guild.categories, id=CLAN_CATEGORY_ID)
@@ -151,16 +151,16 @@ async def create_clan(ctx, name: str, tag: str):
     data["clans"][name] = {"leader": str(ctx.author.id), "co_leaders": [], "members": [str(ctx.author.id)], "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id}
     save_data()
     await set_tag(ctx.author, tag)
-    await ctx.send(f"تم انشاء كلان {name} بـ TAG {tag} ✅\nصايبت ليك {text_ch.mention} و {voice_ch.mention} خاصين غير بيكم")
+    await ctx.send(f"✅ Clan **{name}** created with TAG **{tag}**\nCreated {text_ch.mention} and {voice_ch.mention} only for you")
 
 @bot.command()
 async def delete_clan(ctx, name: str):
     name = name.upper()
     if name not in data["clans"]:
-        await ctx.send("ماكاينش هاد الكلان")
+        await ctx.send("❌ This clan doesn't exist!")
         return
     if data["clans"][name]["leader"] != str(ctx.author.id) and not is_admin(ctx):
-        await ctx.send("ماعندكش الحق!")
+        await ctx.send("❌ You don't have permission!")
         return
     clan = data["clans"][name]
     co_role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
@@ -187,36 +187,35 @@ async def delete_clan(ctx, name: str):
                 await member.edit(nick=clean_nick(member))
             except:
                 pass
-    # حيد الدعوات ديال هاد الكلان
     for uid in list(data.get("pending_invites", {}).keys()):
         if data["pending_invites"][uid].get("clan") == name:
             del data["pending_invites"][uid]
     del data["clans"][name]
     save_data()
-    await ctx.send(f"تم حذف كلان {name}")
+    await ctx.send(f"✅ Clan **{name}** has been deleted")
 
 @bot.command()
 async def add_coleader(ctx, member: discord.Member):
     clan_name = has_clan(ctx.author.id)
     if not clan_name:
-        await ctx.send("❌ ماعندكش كلان!")
+        await ctx.send("❌ You don't have a clan!")
         return
     clan = data["clans"][clan_name]
     if clan["leader"] != str(ctx.author.id):
-        await ctx.send("❌ غير القائد اللي يقدر يزيد مساعد!")
+        await ctx.send("❌ Only the leader can add a co-leader!")
         return
     if str(member.id) not in clan["members"]:
-        await ctx.send("❌ هاد العضو ماشي فالكلان ديالك! زيدو بعدا بـ !add_member")
+        await ctx.send(f"❌ This member is not in your clan! Add him first with `!add_member`")
         return
     if str(member.id) == clan["leader"]:
-        await ctx.send("❌ هذا هو القائد ديجا!")
+        await ctx.send("❌ He is already the leader!")
         return
     co = clan.get("co_leaders", [])
     if str(member.id) in co:
-        await ctx.send("هاد العضو مساعد ديجا!")
+        await ctx.send("❌ This member is already a co-leader!")
         return
     if len(co) >= 5:
-        await ctx.send("❌ وصلتي لـ 5 ديال المساعدين، ماكس!")
+        await ctx.send("❌ You reached max 5 co-leaders!")
         return
     co.append(str(member.id))
     clan["co_leaders"] = co
@@ -227,17 +226,17 @@ async def add_coleader(ctx, member: discord.Member):
             await member.add_roles(role)
         except:
             pass
-    await ctx.send(f"✅ {member.mention} ولا دابا مساعد فكلان **{clan_name}** + خد رول 🛡️ • Co-Leader")
+    await ctx.send(f"✅ {member.mention} is now a co-leader in clan **{clan_name}** + got role 🛡️ • Co-Leader")
 
 @bot.command()
 async def remove_coleader(ctx, member: discord.Member):
     clan_name = has_clan(ctx.author.id)
     if not clan_name:
-        await ctx.send("❌ ماعندكش كلان!")
+        await ctx.send("❌ You don't have a clan!")
         return
     clan = data["clans"][clan_name]
     if clan["leader"] != str(ctx.author.id):
-        await ctx.send("❌ غير القائد!")
+        await ctx.send("❌ Only the leader!")
         return
     co = clan.get("co_leaders", [])
     if str(member.id) in co:
@@ -250,53 +249,51 @@ async def remove_coleader(ctx, member: discord.Member):
                 await member.remove_roles(role)
             except:
                 pass
-        await ctx.send(f"✅ تحيد {member.mention} من المساعدين و تحيد ليه الرول")
+        await ctx.send(f"✅ {member.mention} removed from co-leaders and role removed")
     else:
-        await ctx.send("هاد العضو ماشي مساعد!")
+        await ctx.send("❌ This member is not a co-leader!")
 
 @bot.command()
 async def add_member(ctx, member: discord.Member, name: str):
     name = name.upper()
     if name not in data["clans"]:
-        await ctx.send("ماكاينش هاد الكلان")
+        await ctx.send("❌ This clan doesn't exist!")
         return
     clan = data["clans"][name]
     if not can_manage_clan(ctx, clan):
-        await ctx.send("❌ غير القائد و المساعدين اللي يقدرو يدخلو الدراري!")
+        await ctx.send("❌ Only the leader and co-leaders can add members!")
         return
     if str(member.id) in clan["members"]:
-        await ctx.send("هاد العضو كاين ديجا فهاد الكلان")
+        await ctx.send("❌ This member is already in this clan")
         return
     if has_clan(member.id):
-        await ctx.send("❌ هاد العضو عندو كلان آخر ديجا!")
+        await ctx.send("❌ This member already has another clan!")
         return
-    # خاصو يكون فالفوكال عاد تصيفط الدعوة
     if not member.voice or not member.voice.channel:
-        await ctx.send(f"❌ {member.mention} ماداخلش تا فوكال دابا!\nخاصو يدخل لشي فوكال عاد نقدر نصيفط ليه الدعوة ديال كلان **{name}**")
+        await ctx.send(f"❌ {member.mention} is not in any voice channel right now!\nHe must join a voice channel first so we can send him the invite for clan **{name}**")
         return
     if "pending_invites" not in data:
         data["pending_invites"] = {}
     data["pending_invites"][str(member.id)] = {"clan": name, "by": str(ctx.author.id)}
     save_data()
-    await ctx.send(f"📩 صيفطنا دعوة لـ {member.mention} لكلان **{name}**\nحيت هو فالفوكال دابا، خاصو يقبل بـ `!accept {name}` ولا يرفض بـ `!decline {name}`")
+    await ctx.send(f"📩 Invite sent to {member.mention} for clan **{name}**\nHe is in voice now, he can accept with `!accept {name}` or decline with `!decline {name}`")
 
 @bot.command()
 async def accept(ctx, name: str):
     name = name.upper()
     pending = data.get("pending_invites", {}).get(str(ctx.author.id))
     if not pending or pending["clan"] != name:
-        await ctx.send("❌ ماعندكش دعوة لهاد الكلان!")
+        await ctx.send("❌ You don't have an invite for this clan!")
         return
     if name not in data["clans"]:
-        await ctx.send("ماكاينش هاد الكلان")
+        await ctx.send("❌ This clan doesn't exist!")
         return
-    # خاصو يبقى فالفوكال باش يقبل
     if not ctx.author.voice or not ctx.author.voice.channel:
-        await ctx.send(f"❌ خاصك تكون فالفوكال باش تقبل الدعوة!\nدخل لشي فوكال و عاود كتب `!accept {name}`")
+        await ctx.send(f"❌ You must be in a voice channel to accept the invite!\nJoin any voice channel and type `!accept {name}` again")
         return
     clan = data["clans"][name]
     if has_clan(ctx.author.id):
-        await ctx.send("❌ عندك كلان آخر ديجا!")
+        await ctx.send("❌ You already have another clan!")
         del data["pending_invites"][str(ctx.author.id)]
         save_data()
         return
@@ -310,34 +307,34 @@ async def accept(ctx, name: str):
             if ch:
                 await ch.set_permissions(ctx.author, view_channel=True, send_messages=True, connect=True, speak=True)
     await set_tag(ctx.author, tag)
-    await ctx.send(f"✅ {ctx.author.mention} قبل الدعوة و دخل لكلان **{name}** و درنا ليه TAG {tag}")
+    await ctx.send(f"✅ {ctx.author.mention} accepted the invite and joined clan **{name}** - TAG **{tag}** added")
 
 @bot.command()
 async def decline(ctx, name: str):
     name = name.upper()
     pending = data.get("pending_invites", {}).get(str(ctx.author.id))
     if not pending or pending["clan"] != name:
-        await ctx.send("❌ ماعندكش دعوة لهاد الكلان!")
+        await ctx.send("❌ You don't have an invite for this clan!")
         return
     del data["pending_invites"][str(ctx.author.id)]
     save_data()
-    await ctx.send(f"❌ {ctx.author.mention} رفض الدعوة ديال كلان **{name}**")
+    await ctx.send(f"❌ {ctx.author.mention} declined the invite for clan **{name}**")
 
 @bot.command()
 async def remove_member(ctx, member: discord.Member, name: str):
     name = name.upper()
     if name not in data["clans"]:
-        await ctx.send("ماكاينش هاد الكلان")
+        await ctx.send("❌ This clan doesn't exist!")
         return
     clan = data["clans"][name]
     if not can_manage_clan(ctx, clan):
-        await ctx.send("❌ غير القائد و المساعدين اللي يقدرو يحيدو الدراري!")
+        await ctx.send("❌ Only the leader and co-leaders can remove members!")
         return
     if str(member.id) not in clan["members"]:
-        await ctx.send("هاد العضو ماكاينش فهاد الكلان")
+        await ctx.send("❌ This member is not in this clan")
         return
     if str(member.id) == clan["leader"]:
-        await ctx.send("❌ مايمكنش تحيد القائد!")
+        await ctx.send("❌ You can't remove the leader!")
         return
     clan["members"].remove(str(member.id))
     if str(member.id) in clan.get("co_leaders", []):
@@ -358,28 +355,28 @@ async def remove_member(ctx, member: discord.Member, name: str):
         await member.edit(nick=clean_nick(member))
     except:
         pass
-    await ctx.send(f"تم حذف {member.mention} من كلان {name} و حيدت ليه TAG ✅")
+    await ctx.send(f"✅ {member.mention} removed from clan **{name}** and TAG removed")
 
 @bot.command()
 async def clan_info(ctx, name: str):
     name = name.upper()
     if name not in data["clans"]:
-        await ctx.send("ماكاينش هاد الكلان")
+        await ctx.send("❌ This clan doesn't exist!")
         return
     clan = data["clans"][name]
     tag = clan.get("tag", name)
     hours = get_clan_hours(clan) / 3600
     co_list = clan.get("co_leaders", [])
-    co_text = ", ".join([f"<@{uid}>" for uid in co_list]) if co_list else "ماكاينش"
-    await ctx.send(f"كلان {name} - TAG: {tag}\nالقائد: <@{clan['leader']}>\nالمساعدين ({len(co_list)}/5): {co_text}\nالاعضاء: {len(clan['members'])} - الساعات: {hours:.1f}h")
+    co_text = ", ".join([f"<@{uid}>" for uid in co_list]) if co_list else "None"
+    await ctx.send(f"**Clan {name}** - TAG: {tag}\nLeader: <@{clan['leader']}>\nCo-Leaders ({len(co_list)}/5): {co_text}\nMembers: {len(clan['members'])} - Hours: {hours:.1f}h")
 
 @bot.command()
 async def top_clans(ctx):
     sorted_clans = sorted(data["clans"].items(), key=lambda x: get_clan_hours(x[1]), reverse=True)
-    msg = "**Top Clans - على حساب الساعات:**\n"
+    msg = "**Top Clans - By Voice Hours:**\n"
     for i, (name, clan) in enumerate(sorted_clans[:10], 1):
         hours = get_clan_hours(clan) / 3600
-        msg += f"{i}. {name} [{clan.get('tag', name)}] - {hours:.1f} ساعة - {len(clan['members'])} عضو\n"
+        msg += f"{i}. {name} [{clan.get('tag', name)}] - {hours:.1f} hours - {len(clan['members'])} members\n"
     await ctx.send(msg)
 
 @bot.command()
@@ -387,7 +384,7 @@ async def top_invites(ctx):
     sorted_inv = sorted(data["invites"].items(), key=lambda x: x[1], reverse=True)
     msg = "**Top Invites:**\n"
     for i, (uid, count) in enumerate(sorted_inv[:10], 1):
-        msg += f"{i}. <@{uid}> - {count} دعوة\n"
+        msg += f"{i}. <@{uid}> - {count} invites\n"
     await ctx.send(msg)
 
 bot.run(TOKEN)
