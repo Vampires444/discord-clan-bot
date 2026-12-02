@@ -1,61 +1,121 @@
 import discord
 from discord.ext import commands
-import json, os, time
-from datetime import datetime
+import json
+import os
 
 intents = discord.Intents.default()
-intents.message_content = True
 intents.members = True
+intents.message_content = True
 intents.voice_states = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-# Sauvegarde
-if os.path.exists("data.json"):
-    with open("data.json") as f: data = json.load(f)
-else:
-    data = {"invites": {}, "clans": {}, "voice_time": {}, "voice_join": {}}
+TOKEN = os.getenv("DISCORD_TOKEN")
+CLAN_CATEGORY_ID = 1445908648023162997
+LOGS_CHANNEL_ID = 1445908648023163002
+DATA_FILE = "data.json"
 
-def save():
-    with open("data.json","w") as f: json.dump(data,f)
+def load_data():
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE, "r") as f:
+            return json.load(f)
+    return {"clans": {}, "invites": {}, "voice": {}}
+
+def save_data():
+    with open(DATA_FILE, "w") as f:
+        json.dump(data, f, indent=4)
+
+data = load_data()
 
 @bot.event
 async def on_ready():
-    print(f"Bot online: {bot.user}")
+    print(f"Logged in as {bot.user}")
+    for guild in bot.guilds:
+        for member in guild.members:
+            if str(member.id) not in data["invites"]:
+                data["invites"][str(member.id)] = 0
+    save_data()
 
-# 1 - ZID INVITE - ADMIN KAYZID LLI JAB NAS
-@bot.command()
-@commands.has_permissions(administrator=True)
-async def addinvite(ctx, member: discord.Member):
-    uid = str(member.id)
-    data["invites"][uid] = data["invites"].get(uid, 0) + 1
-    save()
-    await ctx.send(f"✅ {member.mention} daba 3ndo **{data['invites'][uid]}/10** invites")
+@bot.event
+async def on_member_join(member):
+    data["invites"][str(member.id)] = 0
+    save_data()
+
+@bot.event
+async def on_member_remove(member):
+    data["invites"].pop(str(member.id), None)
+    save_data()
+
+@bot.event
+async def on_voice_state_update(member, before, after):
+    if after.channel:
+        data["voice"][str(member.id)] = data["voice"].get(str(member.id), 0) + 1
+        save_data()
+
+def is_admin(ctx):
+    return ctx.author.guild_permissions.administrator
+
+def has_clan(user_id):
+    for name, clan in data["clans"].items():
+        if str(user_id) in clan["members"]:
+            return name
+    return None
 
 @bot.command()
-async def invites(ctx, member: discord.Member = None):
-    m = member or ctx.author
-    n = data["invites"].get(str(m.id), 0)
-    await ctx.send(f"📊 {m.mention} jab **{n}/10**")
-
-# 2 - CREATE CLAN - KHAS YKON 3NDO 10
-@bot.command()
-async def createclan(ctx, tag: str, *, clan_name: str):
-    uid = str(ctx.author.id)
-    n = data["invites"].get(uid, 0)
-    if n < 10:
-        await ctx.send(f"❌ Mazal khassk **{10-n}** dnass bach tsawb clan. Daba 3ndk {n}/10")
+async def create_clan(ctx, name: str):
+    if has_clan(ctx.author.id):
+        await ctx.send("عندك كلان ديجا!")
         return
-    if uid in data["clans"]:
-        await ctx.send("❌ 3ndk clan deja!")
+    if name in data["clans"]:
+        await ctx.send("هاد الكلان كاين ديجا!")
         return
+    data["clans"][name] = {"leader": str(ctx.author.id), "members": [str(ctx.author.id)]}
+    save_data()
+    await ctx.send(f"تم انشاء كلان {name} ✅")
 
-    guild = ctx.guild
-    # Role
-    role = await guild.create_role(name=f"{tag} | {clan_name}", color=discord.Color.red())
-    # Category
-    overwrites = {guild.default_role: discord.PermissionOverwrite(view_channel=False), role: discord.PermissionOverwrite(view_channel=True, connect=True)}
-    category = await guild.create_category(f"🧛 {tag} | {clan_name}", overwrites=overwrites)
-    # Voice One Tap
-    voice = await guild.create_voice_channel(f"🎤・One Tap - {tag}", category=category)
-    text = await guild.create_text_channel(f"💬・{tag}-chat", category=category)
+@bot.command()
+async def delete_clan(ctx, name: str):
+    if name not in data["clans"]:
+        await ctx.send("ماكاينش هاد الكلان")
+        return
+    if data["clans"][name]["leader"] != str(ctx.author.id) and not is_admin(ctx):
+        await ctx.send("ماعندكش الحق!")
+        return
+    del data["clans"][name]
+    save_data()
+    await ctx.send(f"تم حذف كلان {name}")
+
+@bot.command()
+async def add_member(ctx, member: discord.Member, name: str):
+    if name not in data["clans"]:
+        await ctx.send("ماكاينش هاد الكلان")
+        return
+    data["clans"][name]["members"].append(str(member.id))
+    save_data()
+    await ctx.send(f"تم اضافة {member.mention} لكلان {name}")
+
+@bot.command()
+async def clan_info(ctx, name: str):
+    if name not in data["clans"]:
+        await ctx.send("ماكاينش هاد الكلان")
+        return
+    clan = data["clans"][name]
+    await ctx.send(f"كلان {name} - القائد: <@{clan['leader']}> - الاعضاء: {len(clan['members'])}")
+
+@bot.command()
+async def top_clans(ctx):
+    sorted_clans = sorted(data["clans"].items(), key=lambda x: len(x[1]["members"]), reverse=True)
+    msg = "**Top Clans:**\n"
+    for i, (name, clan) in enumerate(sorted_clans[:10], 1):
+        msg += f"{i}. {name} - {len(clan['members'])} عضو\n"
+    await ctx.send(msg)
+
+@bot.command()
+async def top_invites(ctx):
+    sorted_inv = sorted(data["invites"].items(), key=lambda x: x[1], reverse=True)
+    msg = "**Top Invites:**\n"
+    for i, (uid, count) in enumerate(sorted_inv[:10], 1):
+        msg += f"{i}. <@{uid}> - {count} دعوة\n"
+    await ctx.send(msg)
+
+bot.run(TOKEN)
