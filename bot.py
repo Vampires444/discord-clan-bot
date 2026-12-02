@@ -4,6 +4,7 @@ import json
 import os
 import time
 import asyncio
+import random
 
 intents = discord.Intents.default()
 intents.members = True
@@ -33,6 +34,12 @@ def save_data():
 
 data = load_data()
 voice_start = {}
+
+def format_time(seconds):
+    h = int(seconds // 3600)
+    m = int((seconds % 3600) // 60)
+    s = int(seconds % 60)
+    return f"{h}h {m}m {s}s"
 
 @bot.event
 async def on_ready():
@@ -136,6 +143,14 @@ async def remove_from_clan(guild, member, clan_name):
                 await member.remove_roles(role)
             except:
                 pass
+    # حيد رول الكلان
+    if clan.get("role_id"):
+        cro = guild.get_role(clan["role_id"])
+        if cro:
+            try:
+                await member.remove_roles(cro)
+            except:
+                pass
     save_data()
     for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
@@ -190,6 +205,13 @@ class InviteView(discord.ui.View):
                 ch = interaction.guild.get_channel(ch_id)
                 if ch:
                     await ch.set_permissions(interaction.user, view_channel=True, send_messages=True, connect=True, speak=True)
+        if clan.get("role_id"):
+            cro = interaction.guild.get_role(clan["role_id"])
+            if cro:
+                try:
+                    await interaction.user.add_roles(cro)
+                except:
+                    pass
         await set_tag(interaction.user, tag)
         await interaction.response.send_message(f"✅ You joined clan **{name}** - TAG **{tag}** added!", ephemeral=True)
         if self.message:
@@ -235,9 +257,21 @@ async def create_clan(ctx, name: str, tag: str):
         ctx.author: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True, speak=True),
         ctx.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True)
     }
+    clan_role = await ctx.guild.create_role(name=name)
     text_ch = await ctx.guild.create_text_channel(f"{name}", category=category, overwrites=overwrites)
     voice_ch = await ctx.guild.create_voice_channel(f"{name}", category=category, overwrites=overwrites)
-    data["clans"][name] = {"leader": str(ctx.author.id), "co_leaders": [], "members": [str(ctx.author.id)], "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id}
+    try:
+        await ctx.author.add_roles(clan_role)
+    except:
+        pass
+    clan_id = random.randint(10000, 99999)
+    while any(c.get("clan_id") == clan_id for c in data["clans"].values()):
+        clan_id = random.randint(10000, 99999)
+    data["clans"][name] = {
+        "leader": str(ctx.author.id), "co_leaders": [], "members": [str(ctx.author.id)],
+        "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id,
+        "role_id": clan_role.id, "clan_id": clan_id, "created_at": time.time(), "pic": None
+    }
     save_data()
     await set_tag(ctx.author, tag)
     await ctx.send(f"✅ Clan **{name}** created with TAG **{tag}**\nCreated {text_ch.mention} and {voice_ch.mention} only for you")
@@ -266,6 +300,13 @@ async def delete_clan(ctx, name: str = None):
                     await m.remove_roles(co_role)
                 except:
                     pass
+    if clan.get("role_id"):
+        cro = ctx.guild.get_role(clan["role_id"])
+        if cro:
+            try:
+                await cro.delete()
+            except:
+                pass
     for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
             ch = ctx.guild.get_channel(ch_id)
@@ -287,6 +328,63 @@ async def delete_clan(ctx, name: str = None):
     del data["clans"][name]
     save_data()
     await ctx.send(f"✅ Clan **{name}** has been deleted")
+
+# ================= SET CLAN PIC =================
+@bot.command(aliases=["setpic", "clanpic", "setclanpic", "clanphoto"])
+async def set_clan_pic(ctx, url: str = None):
+    name = has_clan(ctx.author.id)
+    if not name:
+        await ctx.send("❌ You don't have a clan!")
+        return
+    clan = data["clans"][name]
+    if clan["leader"] != str(ctx.author.id) and not is_admin(ctx):
+        await ctx.send("❌ Only the leader can change clan photo!")
+        return
+    pic_url = url
+    if ctx.message.attachments:
+        pic_url = ctx.message.attachments[0].url
+    if not pic_url:
+        await ctx.send("❌ صيفط تصويرة ولا لينك!\nمثال: `&setpic` + تصويرة\nولا `&setpic https://...`")
+        return
+    clan["pic"] = pic_url
+    save_data()
+    embed = discord.Embed(title=f"✅ Clan {name} photo updated!", color=0x2b2d31)
+    embed.set_thumbnail(url=pic_url)
+    await ctx.send(embed=embed)
+
+# ================= FIX OLD CLANS =================
+@bot.command(aliases=["fix"])
+async def fix_clans(ctx):
+    if not is_admin(ctx):
+        await ctx.send("❌ Admin only!")
+        return
+    fixed = 0
+    for name, clan in data["clans"].items():
+        changed = False
+        if "clan_id" not in clan:
+            clan["clan_id"] = random.randint(10000, 99999)
+            changed = True
+        if "created_at" not in clan:
+            clan["created_at"] = time.time()
+            changed = True
+        if "pic" not in clan:
+            clan["pic"] = None
+            changed = True
+        if "role_id" not in clan:
+            role = await ctx.guild.create_role(name=name)
+            clan["role_id"] = role.id
+            for mid in clan["members"]:
+                m = ctx.guild.get_member(int(mid))
+                if m:
+                    try:
+                        await m.add_roles(role)
+                    except:
+                        pass
+            changed = True
+        if changed:
+            fixed += 1
+    save_data()
+    await ctx.send(f"✅ Fixed {fixed} clans! Now they have ID / Role / Created / Pic")
 
 # ================= ADD / REMOVE MEMBER =================
 @bot.command(aliases=["add", "adduser"])
@@ -317,13 +415,14 @@ async def add_member(ctx, member: discord.Member, name: str = None):
         data["pending_invites"] = {}
     data["pending_invites"][str(member.id)] = {"clan": name, "by": str(ctx.author.id)}
     save_data()
-    # Embed بحال تصويرة NIGHT VISION بالضبط
     embed = discord.Embed(
         title="Clan Invitation",
         description=f"{member.mention}, you have been invited to join **{name}**!\n\nInvited by: {ctx.author.mention}\n\nThis invitation expires in 30 seconds",
         color=0x2b2d31
     )
-    if ctx.guild.icon:
+    if clan.get("pic"):
+        embed.set_thumbnail(url=clan["pic"])
+    elif ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
     embed.set_footer(text="This invitation expires in 30 seconds")
     view = InviteView(member.id, name)
@@ -469,6 +568,13 @@ async def accept(ctx, name: str = None):
             ch = ctx.guild.get_channel(ch_id)
             if ch:
                 await ch.set_permissions(ctx.author, view_channel=True, send_messages=True, connect=True, speak=True)
+    if clan.get("role_id"):
+        cro = ctx.guild.get_role(clan["role_id"])
+        if cro:
+            try:
+                await ctx.author.add_roles(cro)
+            except:
+                pass
     await set_tag(ctx.author, tag)
     await ctx.send(f"✅ {ctx.author.mention} accepted the invite and joined clan **{name}** - TAG **{tag}** added")
 
@@ -502,12 +608,39 @@ async def clan_info(ctx, name: str = None):
         await ctx.send("❌ This clan doesn't exist!")
         return
     clan = data["clans"][name]
-    tag = clan.get("tag", name)
-    hours = get_clan_hours(clan) / 3600
+    total = get_clan_hours(clan)
     co_list = clan.get("co_leaders", [])
     co_text = ", ".join([f"<@{uid}>" for uid in co_list]) if co_list else "None"
-    members_text = ", ".join([f"<@{uid}>" for uid in clan["members"]]) if clan["members"] else "None"
-    await ctx.send(f"**Clan {name}** - TAG: {tag}\nLeader: <@{clan['leader']}>\nCo-Leaders ({len(co_list)}/5): {co_text}\nMembers ({len(clan['members'])}): {members_text}\nHours: {hours:.1f}h")
+    created = clan.get("created_at", time.time())
+    days = int((time.time() - created) // 86400)
+    if days == 0:
+        created_text = "Today"
+    elif days == 1:
+        created_text = "1 day ago"
+    elif days == 7:
+        created_text = "1 week ago"
+    else:
+        created_text = f"{days} days ago"
+    voice_ch = ctx.guild.get_channel(clan.get("voice_id")) if clan.get("voice_id") else None
+    text_ch = ctx.guild.get_channel(clan.get("text_id")) if clan.get("text_id") else None
+    role = ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
+    embed = discord.Embed(title=f"{name}", color=0x2b2d31)
+    if clan.get("pic"):
+        embed.set_thumbnail(url=clan["pic"])
+    elif ctx.guild.icon:
+        embed.set_thumbnail(url=ctx.guild.icon.url)
+    embed.add_field(name="Name", value=f"`{name}`", inline=False)
+    embed.add_field(name="Leader", value=f"<@{clan['leader']}>", inline=False)
+    embed.add_field(name="ID", value=f"`{clan.get('clan_id', '-----')}`", inline=False)
+    embed.add_field(name="Voice Channel", value=voice_ch.mention if voice_ch else "None", inline=False)
+    embed.add_field(name="Text Channel", value=text_ch.mention if text_ch else "None", inline=False)
+    embed.add_field(name="Role", value=role.mention if role else f"@{name}", inline=False)
+    embed.add_field(name="Created", value=f"`{created_text}`", inline=False)
+    embed.add_field(name="Members", value=f"`{len(clan['members'])}/500`", inline=False)
+    embed.add_field(name="Total Time", value=f"`{format_time(total)}`", inline=False)
+    embed.add_field(name=f"Co-Leaders ({len(co_list)}/5)", value=co_text, inline=False)
+    embed.set_footer(text=f"Color: {clan.get('clan_id', '')} | Today at {time.strftime('%I:%M %p')}")
+    await ctx.send(embed=embed)
 
 @bot.command(aliases=["myclan", "my"])
 async def my_clan(ctx):
@@ -517,36 +650,62 @@ async def my_clan(ctx):
         return
     await ctx.invoke(bot.get_command("clan_info"), name=name)
 
-@bot.command(aliases=["lb", "top", "topclans"])
+class LeaderboardView(discord.ui.View):
+    def __init__(self, ctx, sorted_clans):
+        super().__init__(timeout=120)
+        self.ctx = ctx
+        self.sorted_clans = sorted_clans
+        self.page = 0
+    def get_embed(self):
+        start = self.page * 10
+        page_clans = self.sorted_clans[start:start+10]
+        embed = discord.Embed(title="Clan Leaderboard", color=0x2b2d31)
+        if self.ctx.guild.icon:
+            embed.set_thumbnail(url=self.ctx.guild.icon.url)
+        desc = ""
+        suffix = ["st", "nd", "rd", "th", "th", "th", "th", "th", "th", "th"]
+        for i, (name, clan) in enumerate(page_clans):
+            pos = start + i + 1
+            sfx = suffix[(pos-1) % 10] if pos not in [11,12,13] else "th"
+            total = get_clan_hours(clan)
+            role = self.ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
+            role_text = role.mention if role else f"@{name}"
+            desc += f"**{pos}{sfx} {role_text} - {format_time(total)} | ID: {clan.get('clan_id', '-----')}**\n"
+        embed.description = desc
+        total_pages = (len(self.sorted_clans) + 9) // 10
+        embed.set_footer(text=f"Page {self.page+1}/{total_pages} | Total Clans: {len(self.sorted_clans)} | Today at {time.strftime('%I:%M %p')}")
+        return embed
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.grey)
+    async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if self.page > 0:
+            self.page -= 1
+            await interaction.response.edit_message(embed=self.get_embed(), view=self)
+        else:
+            await interaction.response.defer()
+    @discord.ui.button(label="Close", style=discord.ButtonStyle.red)
+    async def close_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.message.delete()
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.grey)
+    async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        total_pages = (len(self.sorted_clans) + 9) // 10
+        if self.page < total_pages - 1:
+            self.page += 1
+            await interaction.response.edit_message(embed=self.get_embed(), view=self)
+        else:
+            await interaction.response.defer()
+
+@bot.command(aliases=["lb", "top", "topclans", "leaderboard"])
 async def top_clans(ctx):
     sorted_clans = sorted(data["clans"].items(), key=lambda x: get_clan_hours(x[1]), reverse=True)
     if not sorted_clans:
         await ctx.send("❌ No clans yet!")
         return
-    msg = "**Top Clans - By Voice Hours:**\n"
-    for i, (name, clan) in enumerate(sorted_clans[:10], 1):
-        hours = get_clan_hours(clan) / 3600
-        msg += f"{i}. {name} [{clan.get('tag', name)}] - {hours:.1f} hours - {len(clan['members'])} members\n"
-    await ctx.send(msg)
+    view = LeaderboardView(ctx, sorted_clans)
+    await ctx.send(embed=view.get_embed(), view=view)
 
 @bot.command(aliases=["vs"])
 async def vs_clans(ctx):
-    sorted_clans = sorted(data["clans"].items(), key=lambda x: get_clan_hours(x[1]), reverse=True)
-    if not sorted_clans:
-        await ctx.send("❌ No clans yet!")
-        return
-    embed = discord.Embed(title="🏆 CLAN VS - TOP 4", color=0xffd700)
-    medals = ["🥇", "🥈", "🥉", "4️⃣"]
-    for i, (name, clan) in enumerate(sorted_clans[:4]):
-        hours = get_clan_hours(clan) / 3600
-        embed.add_field(
-            name=f"{medals[i]} #{i+1} - {name} [{clan.get('tag', name)}]",
-            value=f"Leader: <@{clan['leader']}>\nMembers: {len(clan['members'])} | Hours: {hours:.1f}h",
-            inline=False
-        )
-    if len(sorted_clans) >= 2:
-        embed.set_footer(text=f"🔥 {sorted_clans[0][0]} VS {sorted_clans[1][0]} - Who is the best?")
-    await ctx.send(embed=embed)
+    await ctx.invoke(bot.get_command("top_clans"))
 
 @bot.command(aliases=["li", "topinv"])
 async def top_invites(ctx):
