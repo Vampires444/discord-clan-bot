@@ -16,6 +16,7 @@ TOKEN = os.getenv("DISCORD_TOKEN")
 CLAN_CATEGORY_ID = 1445908648023162997
 LOGS_CHANNEL_ID = 1445908648023163002
 DATA_FILE = "data.json"
+COLEADER_ROLE_NAME = "🛡️ • Co-Leader"
 
 def load_data():
     if os.path.exists(DATA_FILE):
@@ -37,14 +38,12 @@ async def on_ready():
         for member in guild.members:
             if str(member.id) not in data["invites"]:
                 data["invites"][str(member.id)] = 0
-            # إلا كان شي واحد ديجا فالفوكال ملي شعل البوت، بدا نحسب ليه من دابا
             if member.voice and member.voice.channel:
                 voice_start[str(member.id)] = time.time()
     save_data()
     bot.loop.create_task(save_voice_loop())
 
 async def save_voice_loop():
-    # كل دقيقة كيسيفط الساعات، باش إلا طفا البوت ما يضيع والو
     while True:
         await asyncio.sleep(60)
         now = time.time()
@@ -65,16 +64,13 @@ async def on_member_remove(member):
 
 @bot.event
 async def on_voice_state_update(member, before, after):
-    # دخل للفوكال
     if after.channel and not before.channel:
         voice_start[str(member.id)] = time.time()
-    # خرج من الفوكال
     if before.channel and not after.channel:
         start = voice_start.pop(str(member.id), None)
         if start:
             data["voice"][str(member.id)] = data["voice"].get(str(member.id), 0) + (time.time() - start)
             save_data()
-    # بدل الروم
     if before.channel and after.channel and before.channel != after.channel:
         start = voice_start.pop(str(member.id), None)
         if start:
@@ -105,7 +101,6 @@ async def set_tag(member, tag):
         return False
 
 def get_member_hours(uid):
-    # الساعات المسجلة + الساعات اللي باقي دابا فالفوكال
     total = data["voice"].get(str(uid), 0)
     if str(uid) in voice_start:
         total += time.time() - voice_start[str(uid)]
@@ -117,8 +112,21 @@ def get_clan_hours(clan):
         total += get_member_hours(mid)
     return total
 
+def can_manage_clan(ctx, clan):
+    if is_admin(ctx):
+        return True
+    if clan["leader"] == str(ctx.author.id):
+        return True
+    if str(ctx.author.id) in clan.get("co_leaders", []):
+        return True
+    return False
+
 @bot.command()
 async def create_clan(ctx, name: str, tag: str):
+    allowed_role = discord.utils.get(ctx.guild.roles, name="🛠️・Clan Leader")
+    if allowed_role not in ctx.author.roles and not is_admin(ctx):
+        await ctx.send("❌ ماعندكش رول 🛠️・Clan Leader باش تصاوب كلان!")
+        return
     if has_clan(ctx.author.id):
         await ctx.send("عندك كلان ديجا!")
         return
@@ -134,11 +142,10 @@ async def create_clan(ctx, name: str, tag: str):
         ctx.author: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True, speak=True),
         ctx.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True)
     }
-    # السمية هي سميت الكلان بالضبط
     text_ch = await ctx.guild.create_text_channel(f"{name}", category=category, overwrites=overwrites)
     voice_ch = await ctx.guild.create_voice_channel(f"{name}", category=category, overwrites=overwrites)
 
-    data["clans"][name] = {"leader": str(ctx.author.id), "members": [str(ctx.author.id)], "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id}
+    data["clans"][name] = {"leader": str(ctx.author.id), "co_leaders": [], "members": [str(ctx.author.id)], "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id}
     save_data()
     await set_tag(ctx.author, tag)
     await ctx.send(f"تم انشاء كلان {name} بـ TAG {tag} ✅\nصايبت ليك {text_ch.mention} و {voice_ch.mention} خاصين غير بيكم")
@@ -152,7 +159,18 @@ async def delete_clan(ctx, name: str):
     if data["clans"][name]["leader"] != str(ctx.author.id) and not is_admin(ctx):
         await ctx.send("ماعندكش الحق!")
         return
-    for ch_id in [data["clans"][name].get("text_id"), data["clans"][name].get("voice_id")]:
+    clan = data["clans"][name]
+    # حيد رول Co-Leader من المساعدين
+    co_role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
+    if co_role:
+        for co_id in clan.get("co_leaders", []):
+            m = ctx.guild.get_member(int(co_id))
+            if m:
+                try:
+                    await m.remove_roles(co_role)
+                except:
+                    pass
+    for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
             ch = ctx.guild.get_channel(ch_id)
             if ch:
@@ -160,7 +178,7 @@ async def delete_clan(ctx, name: str):
                     await ch.delete()
                 except:
                     pass
-    for member_id in data["clans"][name]["members"]:
+    for member_id in clan["members"]:
         member = ctx.guild.get_member(int(member_id))
         if member:
             try:
@@ -172,18 +190,85 @@ async def delete_clan(ctx, name: str):
     await ctx.send(f"تم حذف كلان {name}")
 
 @bot.command()
+async def add_coleader(ctx, member: discord.Member):
+    clan_name = has_clan(ctx.author.id)
+    if not clan_name:
+        await ctx.send("❌ ماعندكش كلان!")
+        return
+    clan = data["clans"][clan_name]
+    if clan["leader"] != str(ctx.author.id):
+        await ctx.send("❌ غير القائد اللي يقدر يزيد مساعد!")
+        return
+    if str(member.id) not in clan["members"]:
+        await ctx.send("❌ هاد العضو ماشي فالكلان ديالك! زيدو بعدا بـ !add_member")
+        return
+    if str(member.id) == clan["leader"]:
+        await ctx.send("❌ هذا هو القائد ديجا!")
+        return
+    co = clan.get("co_leaders", [])
+    if str(member.id) in co:
+        await ctx.send("هاد العضو مساعد ديجا!")
+        return
+    if len(co) >= 5:
+        await ctx.send("❌ وصلتي لـ 5 ديال المساعدين، ماكس!")
+        return
+    co.append(str(member.id))
+    clan["co_leaders"] = co
+    save_data()
+    # عطيه الرول
+    role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
+    if role:
+        try:
+            await member.add_roles(role)
+        except:
+            pass
+    await ctx.send(f"✅ {member.mention} ولا دابا مساعد فكلان **{clan_name}** + خد رول 🛡️ • Co-Leader")
+
+@bot.command()
+async def remove_coleader(ctx, member: discord.Member):
+    clan_name = has_clan(ctx.author.id)
+    if not clan_name:
+        await ctx.send("❌ ماعندكش كلان!")
+        return
+    clan = data["clans"][clan_name]
+    if clan["leader"] != str(ctx.author.id):
+        await ctx.send("❌ غير القائد!")
+        return
+    co = clan.get("co_leaders", [])
+    if str(member.id) in co:
+        co.remove(str(member.id))
+        clan["co_leaders"] = co
+        save_data()
+        role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
+        if role:
+            try:
+                await member.remove_roles(role)
+            except:
+                pass
+        await ctx.send(f"✅ تحيد {member.mention} من المساعدين و تحيد ليه الرول")
+    else:
+        await ctx.send("هاد العضو ماشي مساعد!")
+
+@bot.command()
 async def add_member(ctx, member: discord.Member, name: str):
     name = name.upper()
     if name not in data["clans"]:
         await ctx.send("ماكاينش هاد الكلان")
         return
-    if str(member.id) in data["clans"][name]["members"]:
+    clan = data["clans"][name]
+    if not can_manage_clan(ctx, clan):
+        await ctx.send("❌ غير القائد و المساعدين اللي يقدرو يدخلو الدراري!")
+        return
+    if str(member.id) in clan["members"]:
         await ctx.send("هاد العضو كاين ديجا فهاد الكلان")
         return
-    data["clans"][name]["members"].append(str(member.id))
+    if has_clan(member.id):
+        await ctx.send("❌ هاد العضو عندو كلان آخر ديجا!")
+        return
+    clan["members"].append(str(member.id))
     save_data()
-    tag = data["clans"][name].get("tag", name)
-    for ch_id in [data["clans"][name].get("text_id"), data["clans"][name].get("voice_id")]:
+    tag = clan.get("tag", name)
+    for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
             ch = ctx.guild.get_channel(ch_id)
             if ch:
@@ -197,12 +282,28 @@ async def remove_member(ctx, member: discord.Member, name: str):
     if name not in data["clans"]:
         await ctx.send("ماكاينش هاد الكلان")
         return
-    if str(member.id) not in data["clans"][name]["members"]:
+    clan = data["clans"][name]
+    if not can_manage_clan(ctx, clan):
+        await ctx.send("❌ غير القائد و المساعدين اللي يقدرو يحيدو الدراري!")
+        return
+    if str(member.id) not in clan["members"]:
         await ctx.send("هاد العضو ماكاينش فهاد الكلان")
         return
-    data["clans"][name]["members"].remove(str(member.id))
+    if str(member.id) == clan["leader"]:
+        await ctx.send("❌ مايمكنش تحيد القائد!")
+        return
+    clan["members"].remove(str(member.id))
+    if str(member.id) in clan.get("co_leaders", []):
+        clan["co_leaders"].remove(str(member.id))
+        # حيد ليه الرول
+        role = discord.utils.get(ctx.guild.roles, name=COLEADER_ROLE_NAME)
+        if role:
+            try:
+                await member.remove_roles(role)
+            except:
+                pass
     save_data()
-    for ch_id in [data["clans"][name].get("text_id"), data["clans"][name].get("voice_id")]:
+    for ch_id in [clan.get("text_id"), clan.get("voice_id")]:
         if ch_id:
             ch = ctx.guild.get_channel(ch_id)
             if ch:
@@ -222,7 +323,9 @@ async def clan_info(ctx, name: str):
     clan = data["clans"][name]
     tag = clan.get("tag", name)
     hours = get_clan_hours(clan) / 3600
-    await ctx.send(f"كلان {name} - TAG: {tag} - القائد: <@{clan['leader']}> - الاعضاء: {len(clan['members'])} - الساعات: {hours:.1f}h")
+    co_list = clan.get("co_leaders", [])
+    co_text = ", ".join([f"<@{uid}>" for uid in co_list]) if co_list else "ماكاينش"
+    await ctx.send(f"كلان {name} - TAG: {tag}\nالقائد: <@{clan['leader']}>\nالمساعدين ({len(co_list)}/5): {co_text}\nالاعضاء: {len(clan['members'])} - الساعات: {hours:.1f}h")
 
 @bot.command()
 async def top_clans(ctx):
