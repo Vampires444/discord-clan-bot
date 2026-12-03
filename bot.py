@@ -19,6 +19,19 @@ LOGS_CHANNEL_ID = 1445908648023163002
 DATA_FILE = "data.json"
 COLEADER_ROLE_NAME = "🛡️ • Co-Leader"
 
+# ===== FANCY TAG : MRC -> 𝙈𝙍𝘾 =====
+FANCY_MAP = {
+    'A': '𝘼', 'B': '𝘽', 'C': '𝘾', 'D': '𝘿', 'E': '𝙀', 'F': '𝙁', 'G': '𝙂', 'H': '𝙃', 'I': '𝙄', 'J': '𝙅',
+    'K': '𝙆', 'L': '𝙇', 'M': '𝙈', 'N': '𝙉', 'O': '𝙊', 'P': '𝙋', 'Q': '𝙌', 'R': '𝙍', 'S': '𝙎', 'T': '𝙏',
+    'U': '𝙐', 'V': '𝙑', 'W': '𝙒', 'X': '𝙓', 'Y': '𝙔', 'Z': '𝙕',
+    'a': '𝙖', 'b': '𝙗', 'c': '𝙘', 'd': '𝙙', 'e': '𝙚', 'f': '𝙛', 'g': '𝙜', 'h': '𝙝', 'i': '𝙞', 'j': '𝙟',
+    'k': '𝙠', 'l': '𝙡', 'm': '𝙢', 'n': '𝙣', 'o': '𝙤', 'p': '𝙥', 'q': '𝙦', 'r': '𝙧', 's': '𝙨', 't': '𝙩',
+    'u': '𝙪', 'v': '𝙫', 'w': '𝙬', 'x': '𝙭', 'y': '𝙮', 'z': '𝙯',
+    '0': '𝟬', '1': '𝟭', '2': '𝟮', '3': '𝟯', '4': '𝟰', '5': '𝟱', '6': '𝟲', '7': '𝟳', '8': '𝟴', '9': '𝟵'
+}
+def stylize(text):
+    return ''.join(FANCY_MAP.get(c, c) for c in text)
+
 def load_data():
     if os.path.exists(DATA_FILE):
         with open(DATA_FILE, "r") as f:
@@ -99,13 +112,21 @@ def has_clan(user_id):
 
 def clean_nick(member):
     name = member.display_name
+    # قديم: MRC | Tyler
     if " | " in name:
         name = name.split(" | ", 1)[1]
-    return name
+        return name.strip()
+    # جديد: 𝙈𝙍𝘾  Tyler  - جوج فراغات
+    if "  " in name:
+        first, rest = name.split("  ", 1)
+        # إلا كان الأول قصير (تاغ) حيدو
+        if len(first.strip()) <= 10 and rest.strip():
+            return rest.strip()
+    return name.strip()
 
 async def set_tag(member, tag):
     try:
-        await member.edit(nick=f"{tag} | {clean_nick(member)}")
+        await member.edit(nick=f"{stylize(tag)}  {clean_nick(member)}")
         return True
     except:
         return False
@@ -143,7 +164,6 @@ async def remove_from_clan(guild, member, clan_name):
                 await member.remove_roles(role)
             except:
                 pass
-    # حيد رول الكلان
     if clan.get("role_id"):
         cro = guild.get_role(clan["role_id"])
         if cro:
@@ -213,7 +233,7 @@ class InviteView(discord.ui.View):
                 except:
                     pass
         await set_tag(interaction.user, tag)
-        await interaction.response.send_message(f"✅ You joined clan **{name}** - TAG **{tag}** added!", ephemeral=True)
+        await interaction.response.send_message(f"✅ You joined clan **{name}** - TAG **{stylize(tag)}** added!", ephemeral=True)
         if self.message:
             try:
                 await self.message.edit(content=f"✅ {interaction.user.mention} accepted the invite for **{name}**", embed=None, view=None)
@@ -274,7 +294,7 @@ async def create_clan(ctx, name: str, tag: str):
     }
     save_data()
     await set_tag(ctx.author, tag)
-    await ctx.send(f"✅ Clan **{name}** created with TAG **{tag}**\nCreated {text_ch.mention} and {voice_ch.mention} only for you")
+    await ctx.send(f"✅ Clan **{name}** created with TAG **{stylize(tag)}**\nCreated {text_ch.mention} and {voice_ch.mention} only for you")
 
 @bot.command(aliases=["dc"])
 async def delete_clan(ctx, name: str = None):
@@ -576,7 +596,7 @@ async def accept(ctx, name: str = None):
             except:
                 pass
     await set_tag(ctx.author, tag)
-    await ctx.send(f"✅ {ctx.author.mention} accepted the invite and joined clan **{name}** - TAG **{tag}** added")
+    await ctx.send(f"✅ {ctx.author.mention} accepted the invite and joined clan **{name}** - TAG **{stylize(tag)}** added")
 
 @bot.command(aliases=["d"])
 async def decline(ctx, name: str = None):
