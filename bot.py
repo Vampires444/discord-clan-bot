@@ -304,7 +304,7 @@ async def clan_apply_panel(ctx):
     if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
     embed.set_footer(text="LAS VENTURAS • CLAN APPLICATION")
-    embed.set_image(url="https://media1.tenor.com/m/jz96Ss8a2n8AAAAC/luffy.gif")
+    embed.set_image(url="https://giffiles.alphacoders.com/219/219000.gif")
     await ctx.send(embed=embed, view=ClanApplyView())
 
 # ================= CLAN CREATE / DELETE =================
