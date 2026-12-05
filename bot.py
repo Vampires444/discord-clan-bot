@@ -1,6 +1,6 @@
 import discord
 from discord.ext import commands
-import json, os, time, asyncio, random
+import json, os, time, asyncio, random, base64
 
 intents = discord.Intents.default()
 intents.members = True
@@ -9,10 +9,10 @@ intents.voice_states = True
 bot = commands.Bot(command_prefix=["$", "&", "!"], intents=intents)
 
 TOKEN = os.getenv("DISCORD_TOKEN")
-CLAN_CATEGORY_ID = 1445908648023162997
 LOGS_CHANNEL_NAME = "📋・clan-apply-logs"
 DATA_FILE = "data.json"
 COLEADER_ROLE_NAME = "🛡️ • Co-Leader"
+LEADER_ROLE_NAME = "🛠️・Clan Leader"
 
 FANCY_MAP = {
     'A':'𝘼','B':'𝘽','C':'𝘾','D':'𝘿','E':'𝙀','F':'𝙁','G':'𝙂','H':'𝙃','I':'𝙄','J':'𝙅','K':'𝙆','L':'𝙇','M':'𝙈','N':'𝙉','O':'𝙊','P':'𝙋','Q':'𝙌','R':'𝙍','S':'𝙎','T':'𝙏','U':'𝙐','V':'𝙑','W':'𝙒','X':'𝙓','Y':'𝙔','Z':'𝙕',
@@ -23,12 +23,16 @@ def stylize(text):
     return ''.join(FANCY_MAP.get(c, c) for c in text)
 
 def load_data():
+    d = {}
     if os.path.exists(DATA_FILE):
-        with open(DATA_FILE, "r") as f:
-            d = json.load(f)
-            d.setdefault("pending_invites", {})
-            return d
-    return {"clans": {}, "invites": {}, "voice": {}, "pending_invites": {}}
+        try:
+            with open(DATA_FILE, "r") as f:
+                d = json.load(f)
+        except:
+            d = {}
+    for k, v in {"clans": {}, "invites": {}, "voice": {}, "pending_invites": {}}.items():
+        d.setdefault(k, v)
+    return d
 
 def save_data():
     with open(DATA_FILE, "w") as f:
@@ -36,21 +40,26 @@ def save_data():
 
 data = load_data()
 voice_start = {}
+voice_loop_started = False
 
 def format_time(seconds):
     return f"{int(seconds//3600)}h {int((seconds%3600)//60)}m {int(seconds%60)}s"
 
 @bot.event
 async def on_ready():
+    global voice_loop_started
     print(f"Logged in as {bot.user}")
     bot.add_view(ClanApplyView())
+    bot.add_dynamic_items(ApplyDecisionButton)
     for guild in bot.guilds:
         for member in guild.members:
             data["invites"].setdefault(str(member.id), 0)
             if member.voice and member.voice.channel:
                 voice_start[str(member.id)] = time.time()
     save_data()
-    bot.loop.create_task(save_voice_loop())
+    if not voice_loop_started:
+        voice_loop_started = True
+        bot.loop.create_task(save_voice_loop())
 
 async def save_voice_loop():
     while True:
@@ -63,7 +72,7 @@ async def save_voice_loop():
 
 @bot.event
 async def on_member_join(member):
-    data["invites"][str(member.id)] = 0
+    data["invites"].setdefault(str(member.id), 0)
     save_data()
 
 @bot.event
@@ -73,19 +82,14 @@ async def on_member_remove(member):
 
 @bot.event
 async def on_voice_state_update(member, before, after):
-    if after.channel and not before.channel:
-        voice_start[str(member.id)] = time.time()
-    if before.channel and not after.channel:
-        start = voice_start.pop(str(member.id), None)
+    uid = str(member.id)
+    if before.channel:
+        start = voice_start.pop(uid, None)
         if start:
-            data["voice"][str(member.id)] = data["voice"].get(str(member.id), 0) + (time.time() - start)
+            data["voice"][uid] = data["voice"].get(uid, 0) + (time.time() - start)
             save_data()
-    if before.channel and after.channel and before.channel != after.channel:
-        start = voice_start.pop(str(member.id), None)
-        if start:
-            data["voice"][str(member.id)] = data["voice"].get(str(member.id), 0) + (time.time() - start)
-            save_data()
-        voice_start[str(member.id)] = time.time()
+    if after.channel:
+        voice_start[uid] = time.time()
 
 def is_admin(ctx):
     return ctx.author.guild_permissions.administrator
@@ -108,7 +112,7 @@ def clean_nick(member):
 
 async def set_tag(member, tag):
     try:
-        await member.edit(nick=f"{stylize(tag)}  {clean_nick(member)}")
+        await member.edit(nick=f"{stylize(tag)}  {clean_nick(member)}"[:32])
         return True
     except:
         return False
@@ -145,7 +149,8 @@ async def remove_from_clan(guild, member, clan_name):
         if ch_id:
             ch = guild.get_channel(ch_id)
             if ch:
-                await ch.set_permissions(member, overwrite=None)
+                try: await ch.set_permissions(member, overwrite=None)
+                except: pass
     try: await member.edit(nick=clean_nick(member))
     except: pass
 
@@ -231,6 +236,52 @@ class InviteView(discord.ui.View):
         self.stop()
 
 # ================= APPLY CLAN =================
+def enc(s):
+    return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
+def dec(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode()
+
+class ApplyDecisionButton(discord.ui.DynamicItem[discord.ui.Button],
+                          template=r"apply:(?P<action>accept|deny):(?P<uid>[0-9]+):(?P<name>[A-Za-z0-9_-]+):(?P<tag>[A-Za-z0-9_-]+)"):
+    def __init__(self, action, user_id, clan_name, clan_tag):
+        super().__init__(discord.ui.Button(
+            label="Accept" if action == "accept" else "Deny",
+            style=discord.ButtonStyle.green if action == "accept" else discord.ButtonStyle.red,
+            emoji="✅" if action == "accept" else "❌",
+            custom_id=f"apply:{action}:{user_id}:{enc(clan_name.upper())}:{enc(clan_tag.upper())}"
+        ))
+        self.action, self.user_id = action, int(user_id)
+        self.clan_name, self.clan_tag = clan_name.upper(), clan_tag.upper()
+
+    @classmethod
+    async def from_custom_id(cls, interaction, item, match):
+        return cls(match["action"], int(match["uid"]), dec(match["name"]), dec(match["tag"]))
+
+    async def callback(self, interaction):
+        if not interaction.user.guild_permissions.administrator:
+            return await interaction.response.send_message("❌ Admin only!", ephemeral=True)
+        member = interaction.guild.get_member(self.user_id)
+        if self.action == "deny":
+            await interaction.response.edit_message(content=f"❌ Denied by {interaction.user.mention}", view=None)
+            if member:
+                try: await member.send("❌ Application dyal Clan Leader trfdatt.")
+                except: pass
+            return
+        role = discord.utils.get(interaction.guild.roles, name=LEADER_ROLE_NAME)
+        if member is None or role is None:
+            return await interaction.response.send_message("❌ User or role not found!", ephemeral=True)
+        if has_clan(member.id):
+            return await interaction.response.send_message("❌ This member already has a clan!", ephemeral=True)
+        if self.clan_name in data["clans"]:
+            return await interaction.response.send_message("❌ This clan already exists!", ephemeral=True)
+        await member.add_roles(role)
+        text_ch, voice_ch, error = await create_clan_for_member(interaction.guild, member, self.clan_name, self.clan_tag)
+        if error:
+            return await interaction.response.send_message(error, ephemeral=True)
+        await interaction.response.edit_message(content=f"✅ Accepted by {interaction.user.mention} - Clan **{self.clan_name}** created for {member.mention}", view=None)
+        try: await member.send(f"✅ Mabrouk! T9belti w tsawb lik clan **{self.clan_name}** direct. TAG: **{stylize(self.clan_tag)}**")
+        except: pass
+
 class ClanApplyModal(discord.ui.Modal, title="Clan Leader Application"):
     clan_name = discord.ui.TextInput(label="Chno smiyat clan?", placeholder="Example: MOROCCO", max_length=30)
     clan_tag = discord.ui.TextInput(label="Chno howa TAG?", placeholder="Example: MRC", max_length=5)
@@ -247,41 +298,11 @@ class ClanApplyModal(discord.ui.Modal, title="Clan Leader Application"):
         embed.add_field(name="Wach 3andek experience f clan?", value=self.experience.value, inline=False)
         embed.add_field(name="Wach 3andek 7 members?", value=self.members.value, inline=False)
         embed.set_thumbnail(url=interaction.user.display_avatar.url)
-        await logs.send(embed=embed, view=ClanApplyDecisionView(interaction.user.id, self.clan_name.value, self.clan_tag.value))
+        view = discord.ui.View(timeout=None)
+        view.add_item(ApplyDecisionButton("accept", interaction.user.id, self.clan_name.value, self.clan_tag.value))
+        view.add_item(ApplyDecisionButton("deny", interaction.user.id, self.clan_name.value, self.clan_tag.value))
+        await logs.send(embed=embed, view=view)
         await interaction.response.send_message("✅ Application sent! Tsanna l'admin yjawbek.", ephemeral=True)
-
-class ClanApplyDecisionView(discord.ui.View):
-    def __init__(self, user_id, clan_name, clan_tag):
-        super().__init__(timeout=None)
-        self.user_id, self.clan_name, self.clan_tag = user_id, clan_name.upper(), clan_tag.upper()
-    @discord.ui.button(label="Accept", style=discord.ButtonStyle.green, emoji="✅")
-    async def accept(self, interaction, button):
-        if not interaction.user.guild_permissions.administrator:
-            return await interaction.response.send_message("❌ Admin only!", ephemeral=True)
-        member = interaction.guild.get_member(self.user_id)
-        role = discord.utils.get(interaction.guild.roles, name="🛠️・Clan Leader")
-        if member is None or role is None:
-            return await interaction.response.send_message("❌ User or role not found!", ephemeral=True)
-        if has_clan(member.id):
-            return await interaction.response.send_message("❌ This member already has a clan!", ephemeral=True)
-        if self.clan_name in data["clans"]:
-            return await interaction.response.send_message("❌ This clan already exists!", ephemeral=True)
-        await member.add_roles(role)
-        text_ch, voice_ch, error = await create_clan_for_member(interaction.guild, member, self.clan_name, self.clan_tag)
-        if error:
-            return await interaction.response.send_message(error, ephemeral=True)
-        await interaction.response.edit_message(content=f"✅ Accepted by {interaction.user.mention} - Clan **{self.clan_name}** created for {member.mention}", view=None)
-        try: await member.send(f"✅ Mabrouk! T9belti w tsawb lik clan **{self.clan_name}** direct. TAG: **{stylize(self.clan_tag)}**")
-        except: pass
-    @discord.ui.button(label="Deny", style=discord.ButtonStyle.red, emoji="❌")
-    async def deny(self, interaction, button):
-        if not interaction.user.guild_permissions.administrator:
-            return await interaction.response.send_message("❌ Admin only!", ephemeral=True)
-        member = interaction.guild.get_member(self.user_id)
-        await interaction.response.edit_message(content=f"❌ Denied by {interaction.user.mention}", view=None)
-        if member:
-            try: await member.send("❌ Application dyal Clan Leader trfdatt.")
-            except: pass
 
 class ClanApplyView(discord.ui.View):
     def __init__(self):
@@ -304,13 +325,17 @@ async def clan_apply_panel(ctx):
     if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
     embed.set_footer(text="LAS VENTURAS • CLAN APPLICATION")
-    embed.set_image(url="https://media.tenor.com/OJ_pScnnvGMAAAAd/luffy-gear-5-gear-5.gif")
-    await ctx.send(embed=embed, view=ClanApplyView())
+    if os.path.exists("panel.gif"):
+        file = discord.File("panel.gif", filename="panel.gif")
+        embed.set_image(url="attachment://panel.gif")
+        await ctx.send(file=file, embed=embed, view=ClanApplyView())
+    else:
+        await ctx.send(embed=embed, view=ClanApplyView())
 
 # ================= CLAN CREATE / DELETE =================
 @bot.command(aliases=["cc"])
 async def create_clan(ctx, name: str, tag: str):
-    allowed_role = discord.utils.get(ctx.guild.roles, name="🛠️・Clan Leader")
+    allowed_role = discord.utils.get(ctx.guild.roles, name=LEADER_ROLE_NAME)
     if allowed_role not in ctx.author.roles and not is_admin(ctx):
         return await ctx.send("❌ You don't have the 🛠️・Clan Leader role to create a clan!")
     if has_clan(ctx.author.id):
@@ -510,8 +535,10 @@ async def remove_coleader(ctx, member: discord.Member, name: str = None):
         if not name:
             return await ctx.send("❌ You don't have a clan!")
     name = name.upper()
+    if name not in data["clans"]:
+        return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
-    if clan["leader"] != str(ctx.author.id):
+    if clan["leader"] != str(ctx.author.id) and not is_admin(ctx):
         return await ctx.send("❌ Only the leader!")
     co = clan.get("co_leaders", [])
     if str(member.id) in co:
@@ -628,7 +655,7 @@ class LeaderboardView(discord.ui.View):
             sfx = suffix[(pos-1) % 10] if pos not in [11,12,13] else "th"
             role = self.ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
             desc += f"**{pos}{sfx} {role.mention if role else '@'+name} - {format_time(get_clan_hours(clan))} | ID: {clan.get('clan_id', '-----')}**\n"
-        embed.description = desc
+        embed.description = desc or "No clans"
         embed.set_footer(text=f"Page {self.page+1}/{(len(self.sorted_clans)+9)//10} | Total Clans: {len(self.sorted_clans)} | Today at {time.strftime('%I:%M %p')}")
         return embed
     @discord.ui.button(label="Previous", style=discord.ButtonStyle.grey)
