@@ -653,7 +653,7 @@ class LeaderboardView(discord.ui.View):
             role = self.ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
             desc += f"**{pos}{sfx} {role.mention if role else '@'+name} - {format_time(get_clan_hours(clan))} | ID: {clan.get('clan_id', '-----')}**\n"
         embed.description = desc or "No clans"
-        embed.set_image(url="https://media1.tenor.com/m/3c8fgJTCEx0AAAAC/awakening-luffy-gear-5-vs-lucci.gif")
+        embed.set_image(url="attachment://top.gif")
         embed.set_footer(text=f"Page {self.page+1}/{(len(self.sorted_clans)+9)//10} | Total Clans: {len(self.sorted_clans)} | Today at {time.strftime('%I:%M %p')}")
         return embed
     @discord.ui.button(label="Previous", style=discord.ButtonStyle.grey)
@@ -680,8 +680,7 @@ async def top_clans(ctx):
     if not sorted_clans:
         return await ctx.send("❌ No clans yet!")
     view = LeaderboardView(ctx, sorted_clans)
-    await ctx.send(embed=view.get_embed(), view=view)
-
+    await ctx.send(file=discord.File("top.gif"), embed=view.get_embed(), view=view)
 @bot.command(aliases=["vs"])
 async def vs_clans(ctx):
     await ctx.invoke(bot.get_command("top_clans"))
