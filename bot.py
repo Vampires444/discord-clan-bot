@@ -1,6 +1,6 @@
 import discord
 from discord.ext import commands
-import json, os, time, asyncio, random, base64
+import json, os, time, asyncio, random, base64, aiohttp
 
 intents = discord.Intents.default()
 intents.members = True
@@ -10,7 +10,7 @@ bot = commands.Bot(command_prefix=["$", "&", "!"], intents=intents)
 
 TOKEN = os.getenv("DISCORD_TOKEN")
 LOGS_CHANNEL_NAME = "📋・clan-apply-logs"
-DATA_FILE = "data.json"
+DATA_FILE = os.getenv("DATA_FILE", "data.json")
 COLEADER_ROLE_NAME = "🛡️ • Co-Leader"
 LEADER_ROLE_NAME = "🛠️・Clan Leader"
 
@@ -21,6 +21,9 @@ FANCY_MAP = {
 }
 def stylize(text):
     return ''.join(FANCY_MAP.get(c, c) for c in text)
+
+def normalize_name(name):
+    return name.upper().strip().replace(" ", "-")
 
 def load_data():
     d = {}
@@ -35,6 +38,9 @@ def load_data():
     return d
 
 def save_data():
+    folder = os.path.dirname(DATA_FILE)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
     with open(DATA_FILE, "w") as f:
         json.dump(data, f, indent=4)
 
@@ -155,7 +161,8 @@ async def remove_from_clan(guild, member, clan_name):
     except: pass
 
 async def create_clan_for_member(guild, member, name, tag):
-    name, tag = name.upper(), tag.upper()
+    name = normalize_name(name)
+    tag = tag.upper().strip()
     category = next((c for c in guild.categories if "CLAN ROOMS" in c.name), None)
     if category is None:
         return None, None, "❌ Category CLAN ROOMS not found!"
@@ -164,20 +171,29 @@ async def create_clan_for_member(guild, member, name, tag):
         member: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True, speak=True),
         guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, connect=True)
     }
-    clan_role = await guild.create_role(name=name)
-    text_ch = await guild.create_text_channel(name, category=category, overwrites=overwrites)
-    voice_ch = await guild.create_voice_channel(name, category=category, overwrites=overwrites)
-    try: await member.add_roles(clan_role)
-    except: pass
-    clan_id = random.randint(10000, 99999)
-    while any(c.get("clan_id") == clan_id for c in data["clans"].values()):
+    clan_role = text_ch = voice_ch = None
+    try:
+        clan_role = await guild.create_role(name=name, hoist=True)
+        text_ch = await guild.create_text_channel(name, category=category, overwrites=overwrites)
+        voice_ch = await guild.create_voice_channel(name, category=category, overwrites=overwrites)
+        try: await member.add_roles(clan_role)
+        except: pass
         clan_id = random.randint(10000, 99999)
-    data["clans"][name] = {
-        "leader": str(member.id), "co_leaders": [], "members": [str(member.id)],
-        "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id,
-        "role_id": clan_role.id, "clan_id": clan_id, "created_at": time.time(), "pic": None
-    }
-    save_data()
+        while any(c.get("clan_id") == clan_id for c in data["clans"].values()):
+            clan_id = random.randint(10000, 99999)
+        data["clans"][name] = {
+            "leader": str(member.id), "co_leaders": [], "members": [str(member.id)],
+            "tag": tag, "text_id": text_ch.id, "voice_id": voice_ch.id,
+            "role_id": clan_role.id, "clan_id": clan_id, "created_at": time.time(), "pic": None
+        }
+        save_data()
+    except Exception as e:
+        for obj in [voice_ch, text_ch, clan_role]:
+            if obj:
+                try: await obj.delete()
+                except: pass
+        data["clans"].pop(name, None)
+        return None, None, f"❌ Error creating clan: {e}"
     await set_tag(member, tag)
     return text_ch, voice_ch, None
 
@@ -242,14 +258,16 @@ def dec(s):
 class ApplyDecisionButton(discord.ui.DynamicItem[discord.ui.Button],
                           template=r"apply:(?P<action>accept|deny):(?P<uid>[0-9]+):(?P<name>[A-Za-z0-9_-]+):(?P<tag>[A-Za-z0-9_-]+)"):
     def __init__(self, action, user_id, clan_name, clan_tag):
+        clan_name = normalize_name(clan_name)
+        clan_tag = clan_tag.upper().strip()
         super().__init__(discord.ui.Button(
             label="Accept" if action == "accept" else "Deny",
             style=discord.ButtonStyle.green if action == "accept" else discord.ButtonStyle.red,
             emoji="✅" if action == "accept" else "❌",
-            custom_id=f"apply:{action}:{user_id}:{enc(clan_name.upper())}:{enc(clan_tag.upper())}"
+            custom_id=f"apply:{action}:{user_id}:{enc(clan_name)}:{enc(clan_tag)}"
         ))
         self.action, self.user_id = action, int(user_id)
-        self.clan_name, self.clan_tag = clan_name.upper(), clan_tag.upper()
+        self.clan_name, self.clan_tag = clan_name, clan_tag
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(match["action"], int(match["uid"]), dec(match["name"]), dec(match["tag"]))
@@ -270,10 +288,11 @@ class ApplyDecisionButton(discord.ui.DynamicItem[discord.ui.Button],
             return await interaction.response.send_message("❌ This member already has a clan!", ephemeral=True)
         if self.clan_name in data["clans"]:
             return await interaction.response.send_message("❌ This clan already exists!", ephemeral=True)
-        await member.add_roles(role)
         text_ch, voice_ch, error = await create_clan_for_member(interaction.guild, member, self.clan_name, self.clan_tag)
         if error:
             return await interaction.response.send_message(error, ephemeral=True)
+        try: await member.add_roles(role)
+        except: pass
         await interaction.response.edit_message(content=f"✅ Accepted by {interaction.user.mention} - Clan **{self.clan_name}** created for {member.mention}", view=None)
         try: await member.send(f"✅ Mabrouk! T9belti w tsawb lik clan **{self.clan_name}** direct. TAG: **{stylize(self.clan_tag)}**")
         except: pass
@@ -335,7 +354,8 @@ async def create_clan(ctx, name: str, tag: str):
         return await ctx.send("❌ You don't have the 🛠️・Clan Leader role to create a clan!")
     if has_clan(ctx.author.id):
         return await ctx.send("❌ You already have a clan!")
-    name, tag = name.upper(), tag.upper()
+    name = normalize_name(name)
+    tag = tag.upper().strip()
     if name in data["clans"]:
         return await ctx.send("❌ This clan already exists!")
     text_ch, voice_ch, error = await create_clan_for_member(ctx.guild, ctx.author, name, tag)
@@ -349,7 +369,7 @@ async def delete_clan(ctx, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan!")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     if data["clans"][name]["leader"] != str(ctx.author.id) and not is_admin(ctx):
@@ -362,6 +382,11 @@ async def delete_clan(ctx, name: str = None):
             if m:
                 try: await m.remove_roles(co_role)
                 except: pass
+    leader = ctx.guild.get_member(int(clan["leader"]))
+    leader_role = discord.utils.get(ctx.guild.roles, name=LEADER_ROLE_NAME)
+    if leader and leader_role:
+        try: await leader.remove_roles(leader_role)
+        except: pass
     if clan.get("role_id"):
         cro = ctx.guild.get_role(clan["role_id"])
         if cro:
@@ -397,7 +422,25 @@ async def set_clan_pic(ctx, url: str = None):
         return await ctx.send("❌ صيفط تصويرة ولا لينك!\nمثال: `&setpic` + تصويرة\nولا `&setpic https://...`")
     clan["pic"] = pic_url
     save_data()
-    embed = discord.Embed(title=f"✅ Clan {name} photo updated!", color=0x2b2d31)
+
+    # تصويرة الكلان صغيرة حدا السمية في الشات
+    icon_status = "❌ ما قدرتش نحطها حدا السمية، يمكن السيرفر ما عندوش Boost Level 2."
+    try:
+        role = ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
+        if role:
+            await role.edit(hoist=True)
+            if ctx.message.attachments:
+                icon_bytes = await ctx.message.attachments[0].read()
+            else:
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(pic_url) as resp:
+                        icon_bytes = await resp.read()
+            await role.edit(display_icon=icon_bytes)
+            icon_status = "✅ تصويرة الكلان ولات كتبان صغيرة حدا السمية في الشات."
+    except Exception as e:
+        icon_status = f"❌ ما قدرتش نحطها حدا السمية: `{e}`"
+
+    embed = discord.Embed(title=f"✅ Clan {name} photo updated!", description=icon_status, color=0x2b2d31)
     if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
     embed.set_image(url=pic_url)
@@ -424,8 +467,8 @@ async def fix_clans(ctx):
             clan["created_at"] = time.time(); changed = True
         if "pic" not in clan:
             clan["pic"] = None; changed = True
-        if "role_id" not in clan:
-            role = await ctx.guild.create_role(name=name)
+        if "role_id" not in clan or not ctx.guild.get_role(clan["role_id"]):
+            role = await ctx.guild.create_role(name=name, hoist=True)
             clan["role_id"] = role.id
             for mid in clan["members"]:
                 m = ctx.guild.get_member(int(mid))
@@ -444,7 +487,7 @@ async def add_member(ctx, member: discord.Member, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan! Use `&adduser @user CLANNAME`")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
@@ -474,7 +517,7 @@ async def remove_member(ctx, member: discord.Member, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan!")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
@@ -503,7 +546,7 @@ async def add_coleader(ctx, member: discord.Member, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan!")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
@@ -531,7 +574,7 @@ async def remove_coleader(ctx, member: discord.Member, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan!")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
@@ -555,7 +598,7 @@ async def accept(ctx, name: str = None):
         if not pending:
             return await ctx.send("❌ You don't have an invite!")
         name = pending["clan"]
-    name = name.upper()
+    name = normalize_name(name)
     pending = data.get("pending_invites", {}).get(str(ctx.author.id))
     if not pending or pending["clan"] != name:
         return await ctx.send("❌ You don't have an invite for this clan!")
@@ -589,7 +632,7 @@ async def decline(ctx, name: str = None):
         if not pending:
             return await ctx.send("❌ You don't have an invite!")
         name = pending["clan"]
-    name = name.upper()
+    name = normalize_name(name)
     pending = data.get("pending_invites", {}).get(str(ctx.author.id))
     if not pending or pending["clan"] != name:
         return await ctx.send("❌ You don't have an invite for this clan!")
@@ -602,7 +645,7 @@ async def clan_info(ctx, name: str = None):
         name = has_clan(ctx.author.id)
         if not name:
             return await ctx.send("❌ You don't have a clan! Use `$info CLANNAME`")
-    name = name.upper()
+    name = normalize_name(name)
     if name not in data["clans"]:
         return await ctx.send("❌ This clan doesn't exist!")
     clan = data["clans"][name]
@@ -613,10 +656,9 @@ async def clan_info(ctx, name: str = None):
     text_ch = ctx.guild.get_channel(clan.get("text_id")) if clan.get("text_id") else None
     role = ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
     embed = discord.Embed(title=name, color=0x2b2d31)
+    # تصويرة السيرفر صغيرة الفوق
     if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
-    if clan.get("pic"):
-        embed.set_image(url=clan["pic"])
     embed.add_field(name="Name", value=f"`{name}`", inline=False)
     embed.add_field(name="Leader", value=f"<@{clan['leader']}>", inline=False)
     embed.add_field(name="ID", value=f"`{clan.get('clan_id', '-----')}`", inline=False)
@@ -627,6 +669,9 @@ async def clan_info(ctx, name: str = None):
     embed.add_field(name="Members", value=f"`{len(clan['members'])}/500`", inline=False)
     embed.add_field(name="Total Time", value=f"`{format_time(get_clan_hours(clan))}`", inline=False)
     embed.add_field(name=f"Co-Leaders ({len(co_list)}/5)", value=", ".join(f"<@{uid}>" for uid in co_list) if co_list else "None", inline=False)
+    # تصويرة الكلان كبيرة لتحت من Co-Leaders
+    if clan.get("pic"):
+        embed.set_image(url=clan["pic"])
     embed.set_footer(text=f"Color: {clan.get('clan_id', '')} | Today at {time.strftime('%I:%M %p')}")
     await ctx.send(embed=embed)
 
@@ -653,14 +698,23 @@ class LeaderboardView(discord.ui.View):
             role = self.ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
             desc += f"**{pos}{sfx} {role.mention if role else '@'+name} - {format_time(get_clan_hours(clan))} | ID: {clan.get('clan_id', '-----')}**\n"
         embed.description = desc or "No clans"
-        embed.set_image(url="attachment://top.gif")
+        if os.path.exists("top.gif"):
+            embed.set_image(url="attachment://top.gif")
         embed.set_footer(text=f"Page {self.page+1}/{(len(self.sorted_clans)+9)//10} | Total Clans: {len(self.sorted_clans)} | Today at {time.strftime('%I:%M %p')}")
         return embed
+    async def edit_page(self, interaction):
+        if os.path.exists("top.gif"):
+            await interaction.response.edit_message(
+                embed=self.get_embed(), view=self,
+                attachments=[discord.File("top.gif", filename="top.gif")]
+            )
+        else:
+            await interaction.response.edit_message(embed=self.get_embed(), view=self, attachments=[])
     @discord.ui.button(label="Previous", style=discord.ButtonStyle.grey)
     async def prev_btn(self, interaction, button):
         if self.page > 0:
             self.page -= 1
-            await interaction.response.edit_message(embed=self.get_embed(), view=self)
+            await self.edit_page(interaction)
         else:
             await interaction.response.defer()
     @discord.ui.button(label="Close", style=discord.ButtonStyle.red)
@@ -670,7 +724,7 @@ class LeaderboardView(discord.ui.View):
     async def next_btn(self, interaction, button):
         if self.page < (len(self.sorted_clans)+9)//10 - 1:
             self.page += 1
-            await interaction.response.edit_message(embed=self.get_embed(), view=self)
+            await self.edit_page(interaction)
         else:
             await interaction.response.defer()
 
@@ -680,7 +734,11 @@ async def top_clans(ctx):
     if not sorted_clans:
         return await ctx.send("❌ No clans yet!")
     view = LeaderboardView(ctx, sorted_clans)
-    await ctx.send(file=discord.File("top.gif"), embed=view.get_embed(), view=view)
+    if os.path.exists("top.gif"):
+        await ctx.send(file=discord.File("top.gif", filename="top.gif"), embed=view.get_embed(), view=view)
+    else:
+        await ctx.send(embed=view.get_embed(), view=view)
+
 @bot.command(aliases=["vs"])
 async def vs_clans(ctx):
     await ctx.invoke(bot.get_command("top_clans"))
@@ -698,33 +756,27 @@ async def backup(ctx):
     if not os.path.exists(DATA_FILE):
         return await ctx.send("❌ data.json not found!")
     await ctx.send("📦 Backup dyal data.json", file=discord.File(DATA_FILE))
+
 @bot.command()
 async def recover(ctx):
     if not is_admin(ctx):
         return await ctx.send("❌ Admin only!")
-
     category = next((c for c in ctx.guild.categories if "CLAN ROOMS" in c.name), None)
     if not category:
         return await ctx.send("❌ Category CLAN ROOMS not found!")
-
     recovered = 0
     leader_role = discord.utils.get(ctx.guild.roles, name=LEADER_ROLE_NAME)
-
     for text_ch in category.text_channels:
-        name = text_ch.name.upper()
+        name = normalize_name(text_ch.name)
         if name in data["clans"]:
             continue
-
         voice_ch = discord.utils.get(category.voice_channels, name=text_ch.name)
         clan_role = discord.utils.get(ctx.guild.roles, name=name)
-
         members = []
         if clan_role:
             members = [str(m.id) for m in clan_role.members if not m.bot]
-
         if not members:
             members = [str(ctx.author.id)]
-
         leader = members[0]
         if leader_role:
             for uid in members:
@@ -732,24 +784,17 @@ async def recover(ctx):
                 if member and leader_role in member.roles:
                     leader = uid
                     break
-
         clan_id = random.randint(10000, 99999)
         while any(c.get("clan_id") == clan_id for c in data["clans"].values()):
             clan_id = random.randint(10000, 99999)
-
         data["clans"][name] = {
-            "leader": leader,
-            "co_leaders": [],
-            "members": members,
-            "tag": name[:3],
-            "text_id": text_ch.id,
+            "leader": leader, "co_leaders": [], "members": members,
+            "tag": name[:3], "text_id": text_ch.id,
             "voice_id": voice_ch.id if voice_ch else None,
             "role_id": clan_role.id if clan_role else None,
-            "clan_id": clan_id,
-            "created_at": time.time(),
-            "pic": None
+            "clan_id": clan_id, "created_at": time.time(), "pic": None
         }
-        recovered += 1 
+        recovered += 1
     save_data()
     await ctx.send(f"✅ Recovered {recovered} clans!")
 
