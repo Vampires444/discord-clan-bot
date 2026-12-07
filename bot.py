@@ -699,5 +699,60 @@ async def backup(ctx):
     if not os.path.exists(DATA_FILE):
         return await ctx.send("❌ data.json not found!")
     await ctx.send("📦 Backup dyal data.json", file=discord.File(DATA_FILE))
+@bot.command()
+async def recover(ctx):
+    if not is_admin(ctx):
+        return await ctx.send("❌ Admin only!")
+
+    category = next((c for c in ctx.guild.categories if "CLAN ROOMS" in c.name), None)
+    if not category:
+        return await ctx.send("❌ Category CLAN ROOMS not found!")
+
+    recovered = 0
+    leader_role = discord.utils.get(ctx.guild.roles, name=LEADER_ROLE_NAME)
+
+    for text_ch in category.text_channels:
+        name = text_ch.name.upper()
+        if name in data["clans"]:
+            continue
+
+        voice_ch = discord.utils.get(category.voice_channels, name=text_ch.name)
+        clan_role = discord.utils.get(ctx.guild.roles, name=name)
+
+        members = []
+        if clan_role:
+            members = [str(m.id) for m in clan_role.members if not m.bot]
+
+        if not members:
+            members = [str(ctx.author.id)]
+
+        leader = members[0]
+        if leader_role:
+            for uid in members:
+                member = ctx.guild.get_member(int(uid))
+                if member and leader_role in member.roles:
+                    leader = uid
+                    break
+
+        clan_id = random.randint(10000, 99999)
+        while any(c.get("clan_id") == clan_id for c in data["clans"].values()):
+            clan_id = random.randint(10000, 99999)
+
+        data["clans"][name] = {
+            "leader": leader,
+            "co_leaders": [],
+            "members": members,
+            "tag": name[:3],
+            "text_id": text_ch.id,
+            "voice_id": voice_ch.id if voice_ch else None,
+            "role_id": clan_role.id if clan_role else None,
+            "clan_id": clan_id,
+            "created_at": time.time(),
+            "pic": None
+        }
+        recovered += 1
+
+   save_data()
+   await ctx.send(f"✅ Recovered {recovered} clans!")
 
 bot.run(TOKEN)
