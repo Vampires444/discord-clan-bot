@@ -181,7 +181,6 @@ async def create_clan_for_member(guild, member, name, tag):
     await set_tag(member, tag)
     return text_ch, voice_ch, None
 
-# ================= INVITE VIEW =================
 class InviteView(discord.ui.View):
     def __init__(self, member_id, clan_name):
         super().__init__(timeout=30)
@@ -235,7 +234,6 @@ class InviteView(discord.ui.View):
             except: pass
         self.stop()
 
-# ================= APPLY CLAN =================
 def enc(s):
     return base64.urlsafe_b64encode(s.encode()).decode().rstrip("=")
 def dec(s):
@@ -252,11 +250,9 @@ class ApplyDecisionButton(discord.ui.DynamicItem[discord.ui.Button],
         ))
         self.action, self.user_id = action, int(user_id)
         self.clan_name, self.clan_tag = clan_name.upper(), clan_tag.upper()
-
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
         return cls(match["action"], int(match["uid"]), dec(match["name"]), dec(match["tag"]))
-
     async def callback(self, interaction):
         if not interaction.user.guild_permissions.administrator:
             return await interaction.response.send_message("❌ Admin only!", ephemeral=True)
@@ -332,7 +328,6 @@ async def clan_apply_panel(ctx):
     else:
         await ctx.send(embed=embed, view=ClanApplyView())
 
-# ================= CLAN CREATE / DELETE =================
 @bot.command(aliases=["cc"])
 async def create_clan(ctx, name: str, tag: str):
     allowed_role = discord.utils.get(ctx.guild.roles, name=LEADER_ROLE_NAME)
@@ -403,7 +398,9 @@ async def set_clan_pic(ctx, url: str = None):
     clan["pic"] = pic_url
     save_data()
     embed = discord.Embed(title=f"✅ Clan {name} photo updated!", color=0x2b2d31)
-    embed.set_thumbnail(url=pic_url)
+    if ctx.guild.icon:
+        embed.set_thumbnail(url=ctx.guild.icon.url)
+    embed.set_image(url=pic_url)
     await ctx.send(embed=embed)
 
 @bot.command(aliases=["fix"])
@@ -462,10 +459,10 @@ async def add_member(ctx, member: discord.Member, name: str = None):
     data.setdefault("pending_invites", {})[str(member.id)] = {"clan": name, "by": str(ctx.author.id)}
     save_data()
     embed = discord.Embed(title="Clan Invitation", description=f"{member.mention}, you have been invited to join **{name}**!\n\nInvited by: {ctx.author.mention}\n\nThis invitation expires in 30 seconds", color=0x2b2d31)
-    if clan.get("pic"):
-        embed.set_thumbnail(url=clan["pic"])
-    elif ctx.guild.icon:
+    if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
+    if clan.get("pic"):
+        embed.set_image(url=clan["pic"])
     embed.set_footer(text="This invitation expires in 30 seconds")
     view = InviteView(member.id, name)
     msg = await ctx.send(embed=embed, view=view)
@@ -616,10 +613,10 @@ async def clan_info(ctx, name: str = None):
     text_ch = ctx.guild.get_channel(clan.get("text_id")) if clan.get("text_id") else None
     role = ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
     embed = discord.Embed(title=name, color=0x2b2d31)
-    if clan.get("pic"):
-        embed.set_thumbnail(url=clan["pic"])
-    elif ctx.guild.icon:
+    if ctx.guild.icon:
         embed.set_thumbnail(url=ctx.guild.icon.url)
+    if clan.get("pic"):
+        embed.set_image(url=clan["pic"])
     embed.add_field(name="Name", value=f"`{name}`", inline=False)
     embed.add_field(name="Leader", value=f"<@{clan['leader']}>", inline=False)
     embed.add_field(name="ID", value=f"`{clan.get('clan_id', '-----')}`", inline=False)
@@ -656,6 +653,7 @@ class LeaderboardView(discord.ui.View):
             role = self.ctx.guild.get_role(clan.get("role_id")) if clan.get("role_id") else None
             desc += f"**{pos}{sfx} {role.mention if role else '@'+name} - {format_time(get_clan_hours(clan))} | ID: {clan.get('clan_id', '-----')}**\n"
         embed.description = desc or "No clans"
+        embed.set_image(url="https://tenor.com/seGUe5Up0qz.gif")
         embed.set_footer(text=f"Page {self.page+1}/{(len(self.sorted_clans)+9)//10} | Total Clans: {len(self.sorted_clans)} | Today at {time.strftime('%I:%M %p')}")
         return embed
     @discord.ui.button(label="Previous", style=discord.ButtonStyle.grey)
@@ -693,5 +691,13 @@ async def top_invites(ctx):
     sorted_inv = sorted(data["invites"].items(), key=lambda x: x[1], reverse=True)
     msg = "**Top Invites:**\n" + "".join(f"{i}. <@{uid}> - {count} invites\n" for i, (uid, count) in enumerate(sorted_inv[:10], 1))
     await ctx.send(msg)
+
+@bot.command(aliases=["savebackup"])
+async def backup(ctx):
+    if not is_admin(ctx):
+        return await ctx.send("❌ Admin only!")
+    if not os.path.exists(DATA_FILE):
+        return await ctx.send("❌ data.json not found!")
+    await ctx.send("📦 Backup dyal data.json", file=discord.File(DATA_FILE))
 
 bot.run(TOKEN)
