@@ -750,9 +750,8 @@ async def recover(ctx):
             "created_at": time.time(),
             "pic": None
         }
-        recovered += 1
-
-   save_data()
-   await ctx.send(f"✅ Recovered {recovered} clans!")
+        recovered += 1 
+    save_data()
+    await ctx.send(f"✅ Recovered {recovered} clans!")
 
 bot.run(TOKEN)
